@@ -294,6 +294,16 @@
             box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4);
         }
 
+        .prerelease-badge {
+            background: linear-gradient(135deg, var(--warning) 0%, #ea580c 100%);
+            color: white;
+            padding: 0.5rem 1.25rem;
+            border-radius: 25px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);
+        }
+
         @keyframes pulseGlow {
 
             0%,
@@ -423,6 +433,13 @@
 
         .download-btn span:first-child {
             font-size: 1.3rem;
+        }
+
+        .apk-name {
+            color: var(--gray-light);
+            font-size: 0.85rem;
+            margin-top: 1rem;
+            font-family: monospace;
         }
 
         /* Features */
@@ -699,6 +716,9 @@
                 <div class="update-badge" id="updateBadge" style="display: none;">
                     🎉 Nueva versión disponible
                 </div>
+                <div class="prerelease-badge" id="prereleaseBadge" style="display: none;">
+                    🧪 Pre-release
+                </div>
             </div>
 
             <!-- Error Message -->
@@ -720,6 +740,7 @@
                         <span>⬇</span>
                         <span>Descargar APK</span>
                     </button>
+                    <div class="apk-name" id="apkName"></div>
                 </div>
             </div>
 
@@ -783,11 +804,10 @@
         // Configuration
         const GITHUB_OWNER = 'cparedes12';
         const GITHUB_REPO = 'inventario-apk';
-        const APP_NAME = 'vlx-inventario';
 
         // State
         let latestRelease = null;
-        let currentVersion = null;
+        let apkAsset = null;
 
         // Initialize
         document.addEventListener('DOMContentLoaded', async () => {
@@ -796,19 +816,29 @@
             hideLoadingScreen();
         });
 
-        // Check for updates from GitHub Releases
+        // Check for updates from GitHub Releases (including pre-releases)
         async function checkForUpdates() {
             try {
-                const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`);
+                // First try to get the latest release (including pre-releases)
+                // We fetch all releases and pick the first one (most recent)
+                const response = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases`);
 
                 if (response.ok) {
-                    latestRelease = await response.json();
-                    displayVersionInfo();
-                    displayChangelog();
-                    checkAPKSize();
+                    const releases = await response.json();
+                    
+                    if (releases && releases.length > 0) {
+                        // Get the most recent release (first in the array)
+                        latestRelease = releases[0];
+                        displayVersionInfo();
+                        displayChangelog();
+                        findAPKAsset();
+                    } else {
+                        setDefaultVersion();
+                        showError('No hay releases disponibles.');
+                    }
                 } else {
-                    // If no releases found, use default
                     setDefaultVersion();
+                    showError('No se pudo obtener información de releases.');
                 }
             } catch (error) {
                 console.error('Error fetching release info:', error);
@@ -823,11 +853,41 @@
                 const version = latestRelease.tag_name || 'v1.0.0';
                 document.getElementById('currentVersion').textContent = version;
 
+                // Show pre-release badge if applicable
+                if (latestRelease.prerelease) {
+                    document.getElementById('prereleaseBadge').style.display = 'block';
+                }
+
                 // Check if update is available (would compare with installed version in real app)
                 const installedVersion = localStorage.getItem('vlx-inventario-version') || 'v0.0.0';
                 if (version > installedVersion) {
                     document.getElementById('updateBadge').style.display = 'block';
                 }
+            }
+        }
+
+        // Find APK asset in the release (any .apk file)
+        function findAPKAsset() {
+            if (latestRelease && latestRelease.assets) {
+                // Find any file ending with .apk
+                apkAsset = latestRelease.assets.find(asset => 
+                    asset.name.toLowerCase().endsWith('.apk')
+                );
+
+                if (apkAsset) {
+                    // Show file size
+                    const sizeMB = (apkAsset.size / (1024 * 1024)).toFixed(1);
+                    document.getElementById('apkSize').textContent = `${sizeMB} MB`;
+                    
+                    // Show file name
+                    document.getElementById('apkName').textContent = apkAsset.name;
+                } else {
+                    document.getElementById('apkSize').textContent = 'APK no encontrado';
+                    document.getElementById('apkName').textContent = '';
+                    showError('No se encontró archivo APK en este release.');
+                }
+            } else {
+                document.getElementById('apkSize').textContent = '~15 MB';
             }
         }
 
@@ -838,12 +898,20 @@
                 const changelogList = document.getElementById('changelogList');
                 changelogList.innerHTML = '';
 
-                changes.forEach(change => {
+                if (changes.length > 0) {
+                    changes.forEach(change => {
+                        const li = document.createElement('li');
+                        li.className = 'changelog-item';
+                        li.textContent = change.replace(/^[*-]\s*/, '');
+                        changelogList.appendChild(li);
+                    });
+                } else {
+                    // Use release name/title as changelog if no body
                     const li = document.createElement('li');
                     li.className = 'changelog-item';
-                    li.textContent = change.replace(/^[*-]\s*/, '');
+                    li.textContent = latestRelease.name || 'Nueva versión disponible';
                     changelogList.appendChild(li);
-                });
+                }
             } else {
                 // Default changelog
                 document.getElementById('changelogList').innerHTML = `
@@ -855,48 +923,22 @@
             }
         }
 
-        // Check APK size
-        function checkAPKSize() {
-            if (latestRelease && latestRelease.assets) {
-                const apkAsset = latestRelease.assets.find(asset =>
-                    asset.name.endsWith('.apk')
-                );
-
-                if (apkAsset) {
-                    const sizeMB = (apkAsset.size / (1024 * 1024)).toFixed(1);
-                    document.getElementById('apkSize').textContent = `${sizeMB} MB`;
-                }
-            } else {
-                document.getElementById('apkSize').textContent = '~15 MB';
-            }
-        }
-
         // Download APK
         async function downloadAPK() {
+            if (!apkAsset) {
+                showError('No hay APK disponible para descargar.');
+                return;
+            }
+
             showLoadingScreen();
 
             try {
-                let downloadUrl;
-
-                if (latestRelease && latestRelease.assets) {
-                    const apkAsset = latestRelease.assets.find(asset =>
-                        asset.name.endsWith('.apk')
-                    );
-
-                    if (apkAsset) {
-                        downloadUrl = apkAsset.browser_download_url;
-                    }
-                }
-
-                // Fallback to direct repository download
-                if (!downloadUrl) {
-                    downloadUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest/download/${APP_NAME}.apk`;
-                }
+                const downloadUrl = apkAsset.browser_download_url;
 
                 // Create download link
                 const link = document.createElement('a');
                 link.href = downloadUrl;
-                link.download = `${APP_NAME}.apk`;
+                link.download = apkAsset.name;
                 document.body.appendChild(link);
                 link.click();
                 document.body.removeChild(link);
@@ -974,4 +1016,3 @@
 </body>
 
 </html>
-
